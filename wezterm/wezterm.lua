@@ -117,8 +117,10 @@ local function draw_right_status(window, pane)
 			local short = wezterm.truncate_right(branch, BRANCH_WIDTH - 1)
 			if short ~= branch then short = short .. '\u{2026}' end
 			cells[#cells + 1] = { Background = { Color = ui.bar } }
+			cells[#cells + 1] = { Foreground = { Color = ui.dim } }
+			cells[#cells + 1] = { Text = '  \u{e0a0} ' }
 			cells[#cells + 1] = { Foreground = { Color = ui.status } }
-			cells[#cells + 1] = { Text = '  \u{e0a0} ' .. short .. '  ' }
+			cells[#cells + 1] = { Text = short .. '  ' }
 		end
 		window:set_right_status(#cells > 0 and wezterm.format(cells) or '')
 	end)
