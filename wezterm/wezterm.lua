@@ -35,16 +35,94 @@ local copied_at = nil
 -- is pinned to what `wezterm show-keys` reports. Recheck after a nightly bump.
 local COMPLETE_SELECTION = 'ClipboardAndPrimarySelection'
 
-local function draw_copied(window)
+-- The active pane's branch, read straight from .git/HEAD: a shell hook would go
+-- stale while lazygit or nvim holds the pane, and git.exe cannot be run per tick.
+local BRANCH_WIDTH = 40
+local ON_WINDOWS = wezterm.target_triple:find('windows') ~= nil
+
+-- OSC 7 from WSL reports a linux path, which windows reaches over UNC
+local function host_path(path)
+	if not ON_WINDOWS then return path end
+	local drive = path:match('^/?(%a:.*)$')
+	if drive then return drive end
+	local letter, rest = path:match('^/mnt/(%a)(/.*)$')
+	if letter then return letter .. ':' .. rest end
+	return '//wsl.localhost/Ubuntu' .. path
+end
+
+local function first_line(path)
+	local file = io.open(path, 'r')
+	if not file then return nil end
+	local line = file:read('*l')
+	file:close()
+	return line and (line:gsub('%s+$', ''))
+end
+
+local function find_head(dir)
+	while #dir > 0 do
+		local base = host_path(dir)
+		if first_line(base .. '/.git/HEAD') then return base .. '/.git/HEAD' end
+		-- worktrees and submodules have a .git file pointing at the real one
+		local gitdir = (first_line(base .. '/.git') or ''):match('^gitdir: (.+)$')
+		if gitdir then
+			local absolute = gitdir:find('^/') or gitdir:find('^%a:')
+			return (absolute and host_path(gitdir) or base .. '/' .. gitdir) .. '/HEAD'
+		end
+		dir = dir:match('^(.*)/[^/]*$') or ''
+	end
+	return nil
+end
+
+-- Only the walk up is cached, so a checkout shows on the next tick. A miss is
+-- retried every few seconds, for a git init or clone.
+local HEAD_RETRY_SECONDS = 5
+local heads = {}
+
+local function git_branch(pane)
+	local cwd = pane and pane:get_current_working_dir()
+	local dir = cwd and cwd.file_path
+	if not dir then return nil end
+	dir = dir:gsub('\\', '/'):gsub('/+$', '')
+
+	local seen = heads[dir]
+	if not seen or (not seen.path and os.time() - seen.at >= HEAD_RETRY_SECONDS) then
+		seen = { path = find_head(dir), at = os.time() }
+		heads[dir] = seen
+	end
+	if not seen.path then return nil end
+
+	local head = first_line(seen.path)
+	if not head then
+		heads[dir] = nil
+		return nil
+	end
+	-- detached: the short hash, as git itself shows
+	return head:match('^ref: refs/heads/(.+)$') or head:match('^%x+$') and head:sub(1, 7)
+end
+
+local function draw_right_status(window, pane)
 	local lit = copied_at ~= nil and os.time() - copied_at < COPIED_TOAST_SECONDS
 	if not lit then copied_at = nil end
 	-- pcall so a reworked status API costs the chip and nothing around it
 	pcall(function()
-		window:set_right_status(lit and wezterm.format {
-			{ Background = { Color = ui.blue } },
-			{ Foreground = { Color = ui.ink } },
-			{ Text = ' \u{f018f} copied ' },
-		} or '')
+		local cells = {}
+		if lit then
+			cells[#cells + 1] = { Background = { Color = ui.blue } }
+			cells[#cells + 1] = { Foreground = { Color = ui.ink } }
+			cells[#cells + 1] = { Text = ' \u{f018f} copied ' }
+		end
+		-- its own pcall: a failed lookup must not cost the chip
+		local ok, branch = pcall(git_branch, pane)
+		if ok and branch then
+			local short = wezterm.truncate_right(branch, BRANCH_WIDTH - 1)
+			if short ~= branch then short = short .. '\u{2026}' end
+			cells[#cells + 1] = { Background = { Color = ui.bar } }
+			cells[#cells + 1] = { Foreground = { Color = ui.dim } }
+			cells[#cells + 1] = { Text = '  \u{e0a0} ' }
+			cells[#cells + 1] = { Foreground = { Color = ui.status } }
+			cells[#cells + 1] = { Text = short .. '  ' }
+		end
+		window:set_right_status(#cells > 0 and wezterm.format(cells) or '')
 	end)
 end
 
@@ -59,7 +137,7 @@ local function copy_and_say(action)
 		window:perform_action(action, pane)
 		if ok and selection and #selection > 0 then
 			copied_at = os.time()
-			draw_copied(window)
+			draw_right_status(window, pane)
 		end
 	end)
 end
@@ -69,7 +147,7 @@ end
 wezterm.on('update-status', function(window, pane)
 	-- "Wed Mar 3 08:14"
 	-- ahead of the early returns: the chip must expire even in a tabless pane
-	draw_copied(window)
+	draw_right_status(window, pane)
 	if not pane then return end
 	local tab = pane:tab()
 	-- panes such as the debug overlay aren't attached to a tab
