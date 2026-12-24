@@ -204,11 +204,13 @@ The tab bar stays at the **top**, because every overlay -- tab navigator,
 `PaneSelect`, command palette -- opens from the top of the pane, and a bottom
 bar would put the tab list at the far end of the window from the tabs.
 
-It reports three things a modal, split-heavy setup otherwise hides:
+It reports four things a modal, split-heavy setup otherwise hides:
 
 - **LEADER** while the leader is armed, so the 1s window is visible
 - **zoom**, since `LEADER o` hides every other pane and the count then lies
 - the **pane count**, dimmed at one pane -- true, but nothing to act on
+- the active pane's **git branch**, at the right end: read from `.git/HEAD`
+  once a second, a short hash when detached, nothing outside a repo
 
 The active tab is marked by an accent bar and brighter text. The bar is a
 shape rather than a shade, because the two tab surfaces differ by only
